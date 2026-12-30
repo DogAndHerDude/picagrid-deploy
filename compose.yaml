@@ -49,7 +49,11 @@ services:
     volumes:
       - letsencrypt:/letsencrypt
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [web, app, mcp]
+    networks:
+      web:
+      app:
+      mcp:
+        ipv4_address: 10.250.0.2
     labels:
       - traefik.enable=true
       # Applied by each router below.
@@ -344,6 +348,8 @@ services:
     pids_limit: 128
     mem_limit: 1g
     cpus: 1.0
+    # gVisor has its own network stack, which can't reach Docker's DNS, so Traefik's name comes from here.
+    extra_hosts: ["traefik:10.250.0.2"]
     environment:
       API_URL: http://traefik:8000
       PUBLIC_URL: https://mcp.${DOMAIN:?}
@@ -415,6 +421,8 @@ services:
 #   outbound  rclone alone, for an S3 service elsewhere.
 #   mcp       Traefik and the MCP server alone. No way out. The MCP server reaches the API only
 #             through Traefik's mcp-api entrypoint, which leaves out /internal, and holds no secrets.
+#             gVisor can't reach Docker's DNS, so Traefik has a fixed address here, outside the range
+#             handed out, which the MCP server has in /etc/hosts.
 # A new service joins only the networks it needs. One Traefik routes to sets its network in a
 # traefik.docker.network label if it isn't on app.
 networks:
@@ -426,6 +434,11 @@ networks:
   outbound:
   mcp:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+          ip_range: 10.250.0.128/25
+          gateway: 10.250.0.1
 
 volumes:
   postgres:

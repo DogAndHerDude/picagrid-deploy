@@ -67,7 +67,18 @@ docker run --rm --network container:picagridprod-mcp-1 alpine:3.22 sh -c '
   wget -T 3 -qO- http://1.1.1.1/                                 # network unreachable'
 ```
 
-On the server the container is `picagrid-mcp-1`. `docker inspect picagrid-mcp-1 --format '{{.HostConfig.Runtime}}'` should say `runsc`.
+On the server, use a stand-in on its network under gVisor instead. Joining `picagrid-mcp-1`'s namespace there shows every address as unreachable, Traefik too, as gVisor keeps the container's network inside its own stack, so that check says nothing. gVisor can't reach Docker's DNS either, so no name resolves there and the MCP server has Traefik's fixed address in `/etc/hosts` (`extra_hosts` in `compose.yaml`). The stand-in gets the same, and tries the API by its address on the `app` network, as a name would prove nothing:
+
+```sh
+api_ip=$(docker inspect picagrid-api-1 --format '{{(index .NetworkSettings.Networks "picagrid_app").IPAddress}}')
+docker run --rm --runtime=runsc --network picagrid_mcp --add-host traefik:10.250.0.2 --read-only --cap-drop ALL --security-opt no-new-privileges:true --user 65532:65532 -e api_ip="$api_ip" alpine:3.22 sh -c '
+  wget -T 3 -qO- http://traefik:8000/healthz                     # ok
+  wget -T 3 -qO- http://traefik:8000/internal/kratos/check-signup # 404
+  wget -T 3 -qO- http://$api_ip:8080/healthz                     # network unreachable
+  wget -T 3 -qO- http://1.1.1.1/                                 # network unreachable'
+```
+
+`docker inspect picagrid-mcp-1 --format '{{.HostConfig.Runtime}}'` should say `runsc`.
 
 ## On the server
 
