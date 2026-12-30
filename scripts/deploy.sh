@@ -21,6 +21,14 @@ if git remote get-url origin >/dev/null 2>&1; then
   git pull --quiet --ff-only || log "couldn't update the deploy repository, carrying on with what's here"
 fi
 config_after="$(git rev-parse HEAD 2>/dev/null || true)"
+# Bash reads a script as it goes, and common.sh was loaded before the pull, so carrying on would run
+# old and new together. Start again on what was pulled, once, letting go of the lock first.
+if [ "$config_before" != "$config_after" ] && [ -z "${DEPLOY_RESTARTED:-}" ]; then
+  exec 9>&-
+  DEPLOY_RESTARTED="$config_before" exec "$0" "$@"
+fi
+# After a restart, compare with what was there before the pull, so the settings still count as changed.
+config_before="${DEPLOY_RESTARTED:-$config_before}"
 ensure_generated_settings
 
 images() { docker compose config --images | sort -u; }
