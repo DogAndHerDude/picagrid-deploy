@@ -6,7 +6,7 @@ Services were split across the `web`, `app`, `data` and `outbound` networks on 2
 
 1. Start Docker, and stop the dev stack (`make down` in `dev-environment/`), as this needs ports 80 and 443.
 2. In `deploy/`, run `test/up.sh`. It should finish with every service healthy.
-3. Open https://app.picagrid.localhost, https://api.picagrid.localhost/healthz, https://s3.picagrid.localhost, https://auth.picagrid.localhost/health/ready and https://picagrid.localhost, accepting the certificate warning for each. Storage then shows an error, which is fine. Without accepting it, uploads fail with "We couldn’t reach Picagrid", as the browser sends files there directly.
+3. Open https://app.picagrid.localhost, https://api.picagrid.localhost/healthz, https://s3.picagrid.localhost, https://auth.picagrid.localhost/health/ready, https://mcp.picagrid.localhost/healthz and https://picagrid.localhost, accepting the certificate warning for each. Storage then shows an error, which is fine. Without accepting it, uploads fail with "We couldn’t reach Picagrid", as the browser sends files there directly.
 
 ## What must still work
 
@@ -21,6 +21,7 @@ Each line says which connection it proves.
 7. **The homepage** at https://picagrid.localhost shows, and its sign-in link goes to the app.
 8. **A backup**: in `deploy/`, run `scripts/backup.sh`, and check `backups/` has today's databases and assets. Proves rclone reaching storage, and Postgres being reached through `docker compose exec`.
 9. **Connect an assistant**: https://auth.picagrid.localhost/.well-known/oauth-authorization-server names `https://auth.picagrid.localhost/oauth2/register`, and Settings, Connected assistants loads without "isn’t set up here". Proves Traefik reaching Hydra, Hydra reaching Postgres, and the API reaching Hydra's admin API. `api/e2e/oauth_test.go` goes through a whole connection, against development.
+10. **The MCP server answers**: https://mcp.picagrid.localhost/.well-known/oauth-protected-resource names `https://mcp.picagrid.localhost/mcp` and `https://auth.picagrid.localhost/`, and a POST to https://mcp.picagrid.localhost/mcp without a token gives 401 with a `WWW-Authenticate` header naming that metadata. Calling its tools takes a token, which `api/e2e/oauth_test.go` shows how to get.
 
 ## What must now fail
 
@@ -53,10 +54,10 @@ Postgres has no `wget`. To check it can't reach the internet: `docker compose ex
 
 ## The MCP server's network
 
-Until the MCP server's image exists, a stand-in with its settings shows what it can reach. Only Traefik's `mcp-api` entrypoint should answer, and never `/internal`:
+The MCP server's image has no shell, so another container joins its network namespace to look around as it would. Only Traefik's `mcp-api` entrypoint should answer, and never `/internal`:
 
 ```sh
-docker run --rm --network picagridprod_mcp --read-only --cap-drop ALL --security-opt no-new-privileges:true --user 65532:65532 alpine:3.22 sh -c '
+docker run --rm --network container:picagridprod-mcp-1 alpine:3.22 sh -c '
   wget -T 3 -qO- http://traefik:8000/healthz                     # ok
   wget -T 3 -qO- http://traefik:8000/internal/kratos/check-signup # 404
   wget -T 3 -qO- http://api:8080/healthz                         # bad address
@@ -66,7 +67,7 @@ docker run --rm --network picagridprod_mcp --read-only --cap-drop ALL --security
   wget -T 3 -qO- http://1.1.1.1/                                 # network unreachable'
 ```
 
-On the server the network is `picagrid_mcp`, and adding `--runtime=runsc` checks gVisor too.
+On the server the container is `picagrid-mcp-1`. `docker inspect picagrid-mcp-1 --format '{{.HostConfig.Runtime}}'` should say `runsc`.
 
 ## On the server
 

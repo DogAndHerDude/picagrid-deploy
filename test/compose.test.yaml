@@ -19,3 +19,7 @@ services:
     networks: [app]
     ports:
       - "127.0.0.1:8025:8025"
+  # gVisor only runs on Linux, so here the MCP server has Docker's own runtime. Everything else about
+  # its sandbox stays as production has it.
+  mcp:
+    runtime: runc

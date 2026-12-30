@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 docker compose ps --all --format 'table {{.Service}}\t{{.Status}}'
 echo
 domain="$(env_value DOMAIN)"
-for url in "https://$domain/" "https://app.$domain/" "https://api.$domain/healthz" "https://app.$domain/kratos/health/ready" "https://auth.$domain/health/ready"; do
+for url in "https://$domain/" "https://app.$domain/" "https://api.$domain/healthz" "https://app.$domain/kratos/health/ready" "https://auth.$domain/health/ready" "https://mcp.$domain/healthz"; do
   printf '%s %s\n' "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$url" || true)" "$url"
 done
 echo

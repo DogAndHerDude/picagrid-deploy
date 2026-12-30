@@ -4,7 +4,7 @@
 #
 # It catches what development can't, as there the app and the API share one address and vite serves
 # the files. Open https://app.picagrid.localhost and accept the certificate warning, once for each of
-# app, api, s3, auth and the bare domain. Sign in as first@paper.test. Mail goes to http://localhost:8025.
+# app, api, s3, auth, mcp and the bare domain. Sign in as first@paper.test. Mail goes to http://localhost:8025.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ ! -f .env ] || grep -q picagridprod .env || { echo ".env isn't a test one, so this won't touch it." >&2; exit 1; }
@@ -16,7 +16,8 @@ docker build -q -t "$PREFIX/picagrid-api:main" "$PROJECTS/api"
 docker build -q -t "$PREFIX/picagrid-kratos:main" "$PROJECTS/ory-kratos"
 docker build -q -f "$PROJECTS/ui/Dockerfile.prod" --build-arg VITE_API_URL=https://api.picagrid.localhost -t "$PREFIX/picagrid-ui:main" "$PROJECTS/ui"
 docker build -q --build-arg PUBLIC_APP_URL=https://app.picagrid.localhost -t "$PREFIX/picagrid-website:main" "$PROJECTS/homepage"
-for image in api kratos ui website; do docker push -q "$PREFIX/picagrid-$image:main" >/dev/null; done
+docker build -q -f "$PROJECTS/ui/Dockerfile.mcp" -t "$PREFIX/picagrid-mcp:main" "$PROJECTS/ui"
+for image in api kratos ui website mcp; do docker push -q "$PREFIX/picagrid-$image:main" >/dev/null; done
 
 if [ ! -f .env ]; then
   mapper="$(base64 <"$PROJECTS/ory-kratos/dev/oidc.mock.jsonnet" | tr -d '\n')"

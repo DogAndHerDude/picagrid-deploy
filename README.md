@@ -24,7 +24,7 @@ Changes to this repository, like `compose.yaml`, arrive the same way. The server
 
 1. **Create this repository** on GitHub as `DogAndHerDude/picagrid-deploy`, and push it.
 2. **Push the other four**, with their `.github/workflows/publish.yml`, and check the images appear under the account's Packages.
-3. **DNS:** A records (and AAAA, if you use IPv6) for `picagrid.com`, `www`, `app`, `api`, `s3` and `auth`, all to the server. `auth` is Hydra, which assistants like Claude connect through. Do this early, so they've spread by the time certificates are requested.
+3. **DNS:** A records (and AAAA, if you use IPv6) for `picagrid.com`, `www`, `app`, `api`, `s3`, `auth` and `mcp`, all to the server. `auth` is Hydra, which assistants like Claude connect through, and `mcp` is the MCP server they then use, at `https://mcp.<domain>/mcp`. Do this early, so they've spread by the time certificates are requested.
 4. **Google sign-in:** create an OAuth client with the redirect address `https://app.picagrid.com/kratos/self-service/methods/oidc/callback/google`.
 5. **Microsoft sign-in:** register an app with the redirect address `https://app.picagrid.com/kratos/self-service/methods/oidc/callback/microsoft`, and turn on the optional `xms_edov` claim under Token configuration. Without it nobody can sign up with Microsoft, on purpose: see `oidc.microsoft.jsonnet`. The sign-in screen shows its button either way, so set this up before people see it.
 6. **Mail:** an SMTP login from a provider like Postmark, Brevo or Amazon SES, with SPF and DKIM set up for the domain. Without those, invites land in spam.

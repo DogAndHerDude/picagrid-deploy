@@ -10,7 +10,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 if [ $# -eq 0 ]; then
-  grep -E '^(API|UI|WEBSITE|KRATOS)_TAG=' .env || true
+  grep -E '^(API|UI|WEBSITE|KRATOS|MCP)_TAG=' .env || true
   exit 0
 fi
 service="${1:?}"
@@ -20,7 +20,8 @@ case "$service" in
   ui) name=UI_TAG ;;
   website) name=WEBSITE_TAG ;;
   kratos) name=KRATOS_TAG ;;
-  *) echo "Unknown service: $service. Use api, ui, website or kratos." >&2; exit 1 ;;
+  mcp) name=MCP_TAG ;;
+  *) echo "Unknown service: $service. Use api, ui, website, kratos or mcp." >&2; exit 1 ;;
 esac
 [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "That doesn't look like a build: $tag" >&2; exit 1; }
 

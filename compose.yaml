@@ -327,6 +327,39 @@ services:
       garage:
         condition: service_healthy
 
+  # Tools for assistants like Claude, at mcp.${DOMAIN}. It runs code that reads what assistants send,
+  # so it's kept to the least it needs (MCP.md, Sandbox): gVisor, no secrets, nothing from .env, a
+  # read-only filesystem, and the mcp network alone, where its only neighbour is Traefik and its only way
+  # to the API is the mcp-api entrypoint. No health check of its own: its image has no shell or wget, and
+  # Traefik stops sending to it if it fails.
+  mcp:
+    image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-mcp:${MCP_TAG:-main}
+    <<: [*restart, *logging]
+    runtime: runsc
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    environment:
+      API_URL: http://traefik:8000
+      PUBLIC_URL: https://mcp.${DOMAIN:?}
+      AUTH_URL: https://auth.${DOMAIN:?}/
+    networks: [mcp]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${COMPOSE_PROJECT_NAME:-picagrid}_mcp
+      - traefik.http.services.mcp.loadbalancer.server.port=8000
+      - traefik.http.services.mcp.loadbalancer.healthcheck.path=/healthz
+      - traefik.http.services.mcp.loadbalancer.healthcheck.interval=10s
+      - traefik.http.routers.mcp.rule=Host(`mcp.${DOMAIN:?}`)
+      - traefik.http.routers.mcp.entrypoints=websecure
+      - traefik.http.routers.mcp.service=mcp
+      - traefik.http.routers.mcp.middlewares=secure-headers
+
   ui:
     image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-ui:${UI_TAG:-main}
     <<: [*restart, *logging]
