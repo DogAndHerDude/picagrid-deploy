@@ -14,11 +14,12 @@ env_value() {
   { grep -E "^$1=" .env 2>/dev/null || true; } | tail -n 1 | cut -d= -f2- | sed -e "s/^'//" -e "s/'$//"
 }
 
-# Adds what storage needs to a .env written before it existed, as an update can't ask anyone.
-ensure_storage_settings() {
+# Adds the generated secrets storage and Hydra need to a .env written before they existed, as an
+# update can't ask anyone.
+ensure_generated_settings() {
   [ -f .env ] || return 0
   local name value
-  for name in GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN S3_ACCESS_KEY S3_SECRET_KEY; do
+  for name in GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN S3_ACCESS_KEY S3_SECRET_KEY HYDRA_SYSTEM_SECRET; do
     [ -z "$(env_value "$name")" ] || continue
     value="$(openssl rand -hex 32)"
     # Garage only takes access keys in this form.

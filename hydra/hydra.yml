@@ -1,0 +1,55 @@
+# Ory Hydra in production: the OAuth server assistants like Claude sign in through, to reach the API
+# as the person who connected them. Addresses that depend on the domain are set in compose.yaml.
+# Development's copy is ../../dev-environment/hydra/hydra.yml: keep the two alike.
+serve:
+  # Traefik ends TLS. Hydra refuses plain HTTP without --dev unless it comes through a proxy it trusts,
+  # and only Docker's private networks reach it.
+  tls:
+    allow_termination_from:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+  public:
+    request_log:
+      disable_for_health: true
+  admin:
+    request_log:
+      disable_for_health: true
+
+oidc:
+  # MCP clients register themselves, as the MCP authorization spec expects.
+  dynamic_client_registration:
+    enabled: true
+    default_scope:
+      - read
+      - layouts:write
+      - texts:write
+      - assets:write
+      - releases:write
+      - offline_access
+
+# What discovery tells clients. Hydra doesn't announce registration by itself, and MCP clients only
+# find it there. The registration address is set in compose.yaml.
+webfinger:
+  oidc_discovery:
+    supported_scope:
+      - read
+      - layouts:write
+      - texts:write
+      - assets:write
+      - releases:write
+
+oauth2:
+  # Every client is public and proves itself with PKCE.
+  pkce:
+    enforced: true
+
+strategies:
+  # Opaque, so the API asks Hydra about each one, and revoking takes effect at once.
+  access_token: opaque
+
+ttl:
+  access_token: 15m
+  refresh_token: 720h
+  auth_code: 10m
+  login_consent_request: 30m

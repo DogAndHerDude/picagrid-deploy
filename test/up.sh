@@ -4,7 +4,7 @@
 #
 # It catches what development can't, as there the app and the API share one address and vite serves
 # the files. Open https://app.picagrid.localhost and accept the certificate warning, once for each of
-# app, api and the bare domain. Sign in as first@paper.test. Mail goes to http://localhost:8025.
+# app, api, s3, auth and the bare domain. Sign in as first@paper.test. Mail goes to http://localhost:8025.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ ! -f .env ] || grep -q picagridprod .env || { echo ".env isn't a test one, so this won't touch it." >&2; exit 1; }
@@ -41,6 +41,6 @@ OIDC_PROVIDERS='[{"id":"google","provider":"generic","label":"Google","client_id
 ENV
 fi
 source scripts/common.sh
-ensure_storage_settings
+ensure_generated_settings
 docker compose up -d --wait --wait-timeout 240
 docker compose ps --format 'table {{.Service}}\t{{.Status}}'

@@ -24,7 +24,7 @@ Changes to this repository, like `compose.yaml`, arrive the same way. The server
 
 1. **Create this repository** on GitHub as `DogAndHerDude/picagrid-deploy`, and push it.
 2. **Push the other four**, with their `.github/workflows/publish.yml`, and check the images appear under the account's Packages.
-3. **DNS:** A records (and AAAA, if you use IPv6) for `picagrid.com`, `www`, `app`, `api` and `s3`, all to the server. Do this early, so they've spread by the time certificates are requested.
+3. **DNS:** A records (and AAAA, if you use IPv6) for `picagrid.com`, `www`, `app`, `api`, `s3` and `auth`, all to the server. `auth` is Hydra, which assistants like Claude connect through. Do this early, so they've spread by the time certificates are requested.
 4. **Google sign-in:** create an OAuth client with the redirect address `https://app.picagrid.com/kratos/self-service/methods/oidc/callback/google`.
 5. **Microsoft sign-in:** register an app with the redirect address `https://app.picagrid.com/kratos/self-service/methods/oidc/callback/microsoft`, and turn on the optional `xms_edov` claim under Token configuration. Without it nobody can sign up with Microsoft, on purpose: see `oidc.microsoft.jsonnet`. The sign-in screen shows its button either way, so set this up before people see it.
 6. **Mail:** an SMTP login from a provider like Postmark, Brevo or Amazon SES, with SPF and DKIM set up for the domain. Without those, invites land in spam.
@@ -39,7 +39,7 @@ scp scripts/setup.sh root@SERVER:
 ssh -t root@SERVER bash setup.sh
 ```
 
-It installs Docker, a firewall, fail2ban and automatic security updates, adds swap, makes a `deploy` user, turns off SSH passwords, generates the secrets, asks for the rest, checks DNS, and starts everything. It'll show you a deploy key to add to this repository. Running it again is safe.
+It installs Docker, gVisor (for the MCP server), a firewall, fail2ban and automatic security updates, adds swap, makes a `deploy` user, turns off SSH passwords, generates the secrets, asks for the rest, checks DNS, and starts everything. It'll show you a deploy key to add to this repository. Running it again is safe.
 
 **Include your own address when it asks who can sign up without an invite**, as the app is invite-only and you'd otherwise be locked out.
 
@@ -66,6 +66,8 @@ Run these on the server as the `deploy` user, from `/opt/picagrid`.
 
 Allow someone to sign up without an invite by adding them to `SIGNUP_ALLOWED_EMAILS` in `.env`.
 
+**A server set up before gVisor** needs `setup.sh` run again (as root, as at first) before the MCP server arrives, as it runs only under gVisor and an update can't install it. It's safe to run again: it only adds what's missing.
+
 ## Uploaded files
 
 Files are in one bucket in Garage, on one node keeping one copy, which is meant for testing within the team. `scripts/deploy.sh` generates its settings in `.env`. Browsers upload straight to it, so restarting the API doesn't interrupt an upload, and everything is read through the API.
@@ -82,8 +84,8 @@ Going back to an older build doesn't undo migrations. If that build can't run on
 
 ## Things to keep in mind
 
-- **`.env` holds every secret and is the one file you can't get back.** Keep a copy somewhere safe, like a password manager. Losing `KRATOS_CIPHER_SECRET` makes stored two-factor secrets unreadable, and changing the domain breaks every passkey.
-- The Traefik dashboard isn't exposed, and neither are Postgres or Kratos' admin API.
+- **`.env` holds every secret and is the one file you can't get back.** Keep a copy somewhere safe, like a password manager. Losing `KRATOS_CIPHER_SECRET` makes stored two-factor secrets unreadable, losing `HYDRA_SYSTEM_SECRET` disconnects every assistant, and changing the domain breaks every passkey and every assistant's connection.
+- The Traefik dashboard isn't exposed, and neither are Postgres or Kratos' and Hydra's admin APIs. Inside the server, services are on separate networks, so only the API, Kratos and Hydra reach those, and the app and homepage containers reach nothing but Traefik.
 - One server means updates cause a few seconds of downtime for what's restarting, and that server is a single point of failure.
 
 ## Trying it locally

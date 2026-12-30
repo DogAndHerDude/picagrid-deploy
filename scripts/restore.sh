@@ -14,10 +14,10 @@ if [ "${2:-}" != "--yes" ]; then
 fi
 
 log "stopping the app"
-docker compose stop api kratos ui website
+docker compose stop api kratos hydra ui website
 # Without this, a reader still connected would stop the databases being replaced.
 docker compose exec -T postgres psql --username=picagrid --dbname=postgres --quiet --command \
-  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname IN ('picagrid', 'kratos')" >/dev/null
+  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname IN ('picagrid', 'kratos', 'hydra')" >/dev/null
 
 log "restoring the databases"
 # --clean also tries to drop the role it's connected as, which fails harmlessly, so errors don't stop it.

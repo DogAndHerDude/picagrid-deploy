@@ -107,6 +107,22 @@ SSHD
   fi
 }
 
+# gVisor: a kernel of its own in user space, for the MCP server, which runs code that handles what
+# assistants send. Something breaking out of Node and its container still meets gVisor before the
+# server's Linux. After secure_server, as runsc adds itself to the daemon.json written there.
+install_gvisor() {
+  if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"runsc"'; then return; fi
+  say "Installing gVisor"
+  curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor --yes -o /etc/apt/keyrings/gvisor.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/gvisor.gpg] https://storage.googleapis.com/gvisor/releases release main" >/etc/apt/sources.list.d/gvisor.list
+  apt-get update -qq
+  apt-get install -y -qq runsc
+  runsc install
+  systemctl restart docker
+  # Says so here, rather than when the MCP server first fails to start.
+  docker run --rm --runtime=runsc alpine:3.22 true || { echo "gVisor is installed but can't run a container." >&2; exit 1; }
+}
+
 get_repository() {
   say "Getting the deploy repository"
   local key="/home/$DEPLOY_USER/.ssh/id_ed25519"
@@ -172,6 +188,7 @@ ACME_EMAIL=$ACME_EMAIL
 POSTGRES_PASSWORD=$(secret 32)
 KRATOS_COOKIE_SECRET=$(secret 32)
 KRATOS_CIPHER_SECRET=$(secret 16)
+HYDRA_SYSTEM_SECRET=$(secret 32)
 SIGNUP_ALLOWED_EMAILS=$SIGNUP_ALLOWED_EMAILS
 SMTP_ADDR=$SMTP_HOST:$SMTP_PORT
 SMTP_USERNAME=$SMTP_USERNAME
@@ -210,7 +227,7 @@ check_dns() {
   local domain ip host found missing=0
   domain="$(grep -E '^DOMAIN=' "$APP_DIR/.env" | cut -d= -f2-)"
   ip="$(curl -fsS -4 -m 10 https://ifconfig.me || true)"
-  for host in "$domain" "www.$domain" "app.$domain" "api.$domain" "s3.$domain"; do
+  for host in "$domain" "www.$domain" "app.$domain" "api.$domain" "s3.$domain" "auth.$domain"; do
     found="$(dig +short A "$host" | tail -n 1)"
     if [ "$found" = "$ip" ]; then echo "  ok      $host"; else echo "  WRONG   $host is '${found:-nothing}', should be $ip"; missing=1; fi
   done
@@ -243,6 +260,7 @@ main() {
   add_swap
   add_user
   secure_server
+  install_gvisor
   get_repository
   write_env
   registry_login

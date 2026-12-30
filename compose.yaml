@@ -14,6 +14,9 @@ x-logging: &logging
 x-kratos-env: &kratos-env
   DSN: postgres://picagrid:${POSTGRES_PASSWORD:?}@postgres:5432/kratos?sslmode=disable
 
+x-hydra-env: &hydra-env
+  DSN: postgres://picagrid:${POSTGRES_PASSWORD:?}@postgres:5432/hydra?sslmode=disable
+
 services:
   traefik:
     image: traefik:v3.7.17
@@ -26,8 +29,14 @@ services:
       # Long enough for the largest upload on a slow connection. The default cuts one off at a minute.
       - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=30m
       - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+      # A router that names no entrypoint is only on websecure, never on mcp-api.
+      - --entrypoints.websecure.asDefault=true
+      # The MCP server's only way to the API: plain HTTP inside the server, routed to the API's public
+      # routes alone. Traefik listens on every network it's on, so this isn't reachable only from mcp,
+      # but nothing on it is more than api.${DOMAIN} already offers.
+      - --entrypoints.mcp-api.address=:8000
       - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-picagrid}_default
+      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-picagrid}_app
       - --providers.docker.constraints=Label(`com.docker.compose.project`,`${COMPOSE_PROJECT_NAME:-picagrid}`)
       - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
@@ -40,6 +49,7 @@ services:
     volumes:
       - letsencrypt:/letsencrypt
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [web, app, mcp]
     labels:
       - traefik.enable=true
       # Applied by each router below.
@@ -59,6 +69,7 @@ services:
     volumes:
       - postgres:/var/lib/postgresql
       - ./postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U picagrid -d kratos"]
       interval: 5s
@@ -81,6 +92,7 @@ services:
     volumes:
       - ./garage/garage.toml:/etc/garage.toml:ro
       - garage:/var/lib/garage
+    networks: [app, data]
     labels:
       - traefik.enable=true
       - traefik.http.services.garage.loadbalancer.server.port=3900
@@ -109,6 +121,8 @@ services:
       RCLONE_CONFIG_STORE_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?}
       RCLONE_CONFIG_STORE_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?}
       RCLONE_CONFIG_STORE_FORCE_PATH_STYLE: "true"
+    # outbound only for an S3 service elsewhere, as data has no way out.
+    networks: [data, outbound]
 
   kratos-migrate:
     image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-kratos:${KRATOS_TAG:-main}
@@ -116,6 +130,7 @@ services:
     command: migrate sql -e --yes
     environment:
       <<: *kratos-env
+    networks: [data]
     depends_on:
       postgres:
         condition: service_healthy
@@ -158,6 +173,7 @@ services:
       COURIER_SMTP_CONNECTION_URI: ${KRATOS_SMTP_URI:?}
       COURIER_SMTP_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:?}
       COURIER_SMTP_FROM_NAME: Picagrid
+    networks: [app, data]
     labels:
       - traefik.enable=true
       - traefik.http.services.kratos.loadbalancer.server.port=4433
@@ -183,12 +199,75 @@ services:
       kratos-migrate:
         condition: service_completed_successfully
 
+  # Postgres only makes databases on a fresh volume, and servers set up before Hydra lack its own.
+  hydra-database:
+    image: postgres:18.6-alpine
+    <<: *logging
+    command: ["sh", "-c", "psql -tAc \"SELECT 1 FROM pg_database WHERE datname = 'hydra'\" | grep -q 1 || psql -c 'CREATE DATABASE hydra'"]
+    environment:
+      PGHOST: postgres
+      PGUSER: picagrid
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: picagrid
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  hydra-migrate:
+    image: oryd/hydra:v26.2.0
+    <<: *logging
+    command: migrate sql up -e --yes
+    environment:
+      <<: *hydra-env
+    networks: [data]
+    depends_on:
+      hydra-database:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # OAuth for assistants, at auth.${DOMAIN}. Its admin API is for the API alone, and Traefik never
+  # routes to it. Pinned, so it only restarts when this line changes.
+  hydra:
+    image: oryd/hydra:v26.2.0
+    <<: [*restart, *logging]
+    command: serve all -c /etc/config/hydra/hydra.yml --sqa-opt-out
+    environment:
+      <<: *hydra-env
+      SECRETS_SYSTEM: ${HYDRA_SYSTEM_SECRET:?}
+      URLS_SELF_ISSUER: https://auth.${DOMAIN:?}/
+      URLS_LOGIN: https://app.${DOMAIN:?}/oauth/login
+      URLS_CONSENT: https://app.${DOMAIN:?}/oauth/consent
+      URLS_LOGOUT: https://app.${DOMAIN:?}/signin
+      URLS_ERROR: https://app.${DOMAIN:?}/oauth/error
+      WEBFINGER_OIDC_DISCOVERY_CLIENT_REGISTRATION_URL: https://auth.${DOMAIN:?}/oauth2/register
+    volumes:
+      - ./hydra:/etc/config/hydra:ro
+    networks: [app, data]
+    labels:
+      - traefik.enable=true
+      - traefik.http.services.hydra.loadbalancer.server.port=4444
+      - traefik.http.routers.hydra.rule=Host(`auth.${DOMAIN:?}`)
+      - traefik.http.routers.hydra.entrypoints=websecure
+      - traefik.http.routers.hydra.service=hydra
+      - traefik.http.routers.hydra.middlewares=secure-headers
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4445/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      hydra-migrate:
+        condition: service_completed_successfully
+
   api-migrate:
     image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-api:${API_TAG:-main}
     <<: *logging
     command: ["/app/migrate", "up"]
     environment:
       DATABASE_URL: postgres://picagrid:${POSTGRES_PASSWORD:?}@postgres:5432/picagrid?sslmode=disable
+    networks: [data]
     depends_on:
       postgres:
         condition: service_healthy
@@ -202,6 +281,7 @@ services:
       DATABASE_URL: postgres://picagrid:${POSTGRES_PASSWORD:?}@postgres:5432/picagrid?sslmode=disable
       KRATOS_PUBLIC_URL: http://kratos:4433
       KRATOS_ADMIN_URL: http://kratos:4434
+      HYDRA_ADMIN_URL: http://hydra:4445
       ALLOWED_ORIGINS: https://app.${DOMAIN:?}
       APP_URL: https://app.${DOMAIN:?}
       SMTP_ADDR: ${SMTP_ADDR:?}
@@ -217,6 +297,7 @@ services:
       S3_BUCKET: ${S3_BUCKET:-picagrid}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    networks: [app, data]
     labels:
       - traefik.enable=true
       - traefik.http.services.api.loadbalancer.server.port=8080
@@ -227,6 +308,10 @@ services:
       - traefik.http.routers.api.entrypoints=websecure
       - traefik.http.routers.api.service=api
       - traefik.http.routers.api.middlewares=secure-headers
+      # The same routes for the MCP server, over mcp-api, whatever address it asks for.
+      - traefik.http.routers.api-mcp.rule=PathPrefix(`/`) && !PathPrefix(`/internal`)
+      - traefik.http.routers.api-mcp.entrypoints=mcp-api
+      - traefik.http.routers.api-mcp.service=api
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -237,14 +322,18 @@ services:
         condition: service_completed_successfully
       kratos:
         condition: service_healthy
+      hydra:
+        condition: service_healthy
       garage:
         condition: service_healthy
 
   ui:
     image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-ui:${UI_TAG:-main}
     <<: [*restart, *logging]
+    networks: [web]
     labels:
       - traefik.enable=true
+      - traefik.docker.network=${COMPOSE_PROJECT_NAME:-picagrid}_web
       - traefik.http.services.ui.loadbalancer.server.port=8080
       - traefik.http.routers.ui.rule=Host(`app.${DOMAIN:?}`)
       - traefik.http.routers.ui.entrypoints=websecure
@@ -259,8 +348,10 @@ services:
   website:
     image: ${IMAGE_PREFIX:-ghcr.io/dogandherdude}/picagrid-website:${WEBSITE_TAG:-main}
     <<: [*restart, *logging]
+    networks: [web]
     labels:
       - traefik.enable=true
+      - traefik.docker.network=${COMPOSE_PROJECT_NAME:-picagrid}_web
       - traefik.http.services.website.loadbalancer.server.port=8080
       - traefik.http.routers.website.rule=Host(`${DOMAIN:?}`)
       - traefik.http.routers.website.entrypoints=websecure
@@ -279,6 +370,29 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+
+# Each service only reaches what it needs, as anything on a network reaches every port of everything
+# else on it: Kratos' admin API asks for no credentials, and Postgres and the API's /internal routes
+# trust whoever gets there.
+#   web       Traefik and the static sites. No way out, as they need none.
+#   app       Traefik and what it routes to that does work: the API, Kratos, Hydra and storage. The
+#             way out, for certificates, mail and sign-in providers. Kratos' and Hydra's admin ports
+#             are reachable from here, so nothing else joins it lightly.
+#   data      Postgres and storage, with the API, Kratos, Hydra, migrations and rclone. No way out.
+#   outbound  rclone alone, for an S3 service elsewhere.
+#   mcp       Traefik and the MCP server alone. No way out. The MCP server reaches the API only
+#             through Traefik's mcp-api entrypoint, which leaves out /internal, and holds no secrets.
+# A new service joins only the networks it needs. One Traefik routes to sets its network in a
+# traefik.docker.network label if it isn't on app.
+networks:
+  web:
+    internal: true
+  app:
+  data:
+    internal: true
+  outbound:
+  mcp:
+    internal: true
 
 volumes:
   postgres:
