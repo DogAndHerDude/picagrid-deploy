@@ -27,6 +27,11 @@ oidc:
       - assets:write
       - releases:write
       - offline_access
+      # Some clients, like ChatGPT, also ask for these, which Hydra advertises anyway. Without them here
+      # Hydra refuses the request before anyone signs in. Consent grants openid without asking, and
+      # offline as staying connected.
+      - offline
+      - openid
 
 # What discovery tells clients. Hydra doesn't announce registration by itself, and MCP clients only
 # find it there. The registration address is set in compose.yaml.

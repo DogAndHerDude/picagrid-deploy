@@ -68,7 +68,17 @@ if printf '%s\n' "${changed[@]:-}" | grep -q 'picagrid-api\|picagrid-kratos\|ory
   { docker compose up -d --wait --wait-timeout "$WAIT_SECONDS" --no-recreate postgres && scripts/backup.sh database; } || { alert "the backup before a deploy failed, so nothing was updated"; for image in "${changed[@]}"; do [ -n "${before[$image]}" ] && docker tag "${before[$image]}" "$image"; done; exit 1; }
 fi
 
+# Hydra reads its settings from a mounted file, and bringing it up doesn't notice that changing.
+hydra_settings_changed=false
+if [ -n "$config_before" ] && [ "$config_before" != "$config_after" ] && ! git diff --quiet "$config_before" "$config_after" -- hydra/; then
+  hydra_settings_changed=true
+fi
+
 if docker compose up -d --wait --wait-timeout "$WAIT_SECONDS" --remove-orphans; then
+  if [ "$hydra_settings_changed" = true ] && ! docker compose up -d --wait --wait-timeout "$WAIT_SECONDS" --force-recreate --no-deps hydra; then
+    alert "Hydra didn't come back after its settings changed, so assistants can't connect. It needs looking at now"
+    exit 1
+  fi
   # Old images stay a week, so going back doesn't need the registry.
   docker image prune -f --filter 'until=168h' >/dev/null
   : >"$HELD"
